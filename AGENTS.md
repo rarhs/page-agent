@@ -5,6 +5,7 @@
 This is a **monorepo** with npm workspaces:
 
 - **Page Agent** (`packages/page-agent/`) - Main entry with built-in UI Panel, published as `page-agent` on npm
+- **MCP** (`packages/mcp/`) - MCP server for controlling the browser via the extension (npm: `@page-agent/mcp`)
 - **Extension** (`packages/extension/`) - Browser extension (WXT + React)
 - **Website** (`packages/website/`) - React docs and landing page. **When working on website, follow `packages/website/AGENTS.md`**
 
@@ -19,13 +20,18 @@ Internal packages:
 
 ```bash
 npm start                      # Start website dev server
+npm run dev:demo               # Serve IIFE demo build at http://localhost:5174/page-agent.demo.js (for testing on other sites)
+npm run dev:ext                # Extension dev mode (WXT)
 npm run build                  # Build all packages
 npm run build:libs             # Build all libraries
 npm run build:ext              # Build and zip the extension package
 npm run typecheck              # Typecheck all packages
 npm run test                   # Run unit tests across all workspaces
 npm run lint                   # ESLint
+node scripts/ci.js             # Full local CI: commitlint + lint + format check + typecheck + test + build (--no-build to skip build)
 ```
+
+To use your own LLM in the dev demo, create a `.env` in the repo root with `LLM_MODEL_NAME`, `LLM_API_KEY`, `LLM_BASE_URL`, then restart the dev server (falls back to the free testing proxy otherwise). See `docs/developer-guide.md` for details.
 
 ## Architecture
 
@@ -37,6 +43,7 @@ Source-first monorepo: library `package.json` exports point to `src/*.ts` during
 packages/
 ├── core/                    # npm: "@page-agent/core" ⭐ Core agent logic (headless)
 ├── page-agent/              # npm: "page-agent" entry class (with UI + controller + demo builds)
+├── mcp/                     # npm: "@page-agent/mcp" MCP server (plain JS, published from src/)
 ├── website/                 # @page-agent/website (private)
 ├── llms/                    # @page-agent/llms
 ├── extension/               # Browser extension
@@ -53,6 +60,7 @@ packages/
 - **LLMs**: LLM client with MacroToolInput contract. No dependency on page-agent
 - **UI**: Panel and i18n. Decoupled from PageAgent via PanelAgentAdapter interface
 - **Page Controller**: DOM operations with optional visual feedback (SimulatorMask). No LLM dependency. Enable mask via `enableMask: true` config
+- **MCP**: Standalone Node stdio MCP server (plain JS, no build step). Bridges MCP clients to the browser extension via a local HTTP/WebSocket hub. No imports from other packages
 
 ### PageController ↔ PageAgent Communication
 
@@ -130,18 +138,21 @@ const pageInfo = await this.pageController.getPageInfo()
 
 - **Framework**: Vitest (unit tests only for now; future E2E goes to `packages/e2e/` with Playwright)
 - **Location**: co-located, `src/foo.test.ts` next to `src/foo.ts`
-- **Coverage today**: `packages/llms` only — other packages will follow incrementally
-- **Adding tests to a new package**: create `vitest.config.ts` in the package and add a `"test": "vitest run"` script. Root `npm test` and `node scripts/ci.js` pick it up through npm workspaces.
-- **Template**: See @page-agent/llms
+- **Coverage today**: `packages/llms`, `packages/core`, `packages/page-controller`
+- **Adding tests to a new package**: create `vitest.config.js` in the package and add a `"test": "vitest run"` script. Root `npm test` and `node scripts/ci.js` pick it up through npm workspaces.
+- **Live LLM tests**: `packages/llms/src/live-models.test.ts` calls real provider APIs. Each provider skips (not fails) unless its `TESTING_*_KEY` env var is set in the repo-root `.env`
 
 ```bash
-npm test                            # all packages with a test script
-npm test -w @page-agent/llms        # single package
-cd packages/llms && npx vitest      # watch mode in one package
+npm test                                             # all packages with a test script
+npm test -w @page-agent/llms                         # single package
+cd packages/llms && npx vitest                       # watch mode in one package
+cd packages/llms && npx vitest run src/utils.test.ts # single test file
 ```
 
 ## Code Standards
 
+- Conventional commits, enforced by commitlint (husky hook; CI checks all commits on non-main branches)
+- Pre-commit runs prettier + eslint on staged files via lint-staged
 - Explicit typing for exported/public APIs
 - ESLint relaxes some unsafe rules for rapid iteration
 - Every change you make should not only implement the desired functionality but also improve the quality of the codebase
